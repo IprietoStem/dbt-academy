@@ -1,0 +1,71 @@
+[project]
+site_name = "Data Engineering Academy | dbt"
+site_description = "Formación práctica en dbt Cloud y Snowflake"
+site_author = "Data Engineering Team"
+nav = [
+  { "Inicio" = "index.md" },
+  { "Formación" = [
+    { "Plan de 8 semanas" = "formacion/index.md" },
+    { "01 · Fundamentos y configuración" = "formacion/semana-01.md" },
+    { "02 · Modelado y arquitectura" = "formacion/semana-02.md" },
+    { "03 · Materializaciones e incrementales" = "formacion/semana-03.md" },
+    { "04 · Jinja y macros" = "formacion/semana-04.md" },
+    { "05 · Calidad, seeds y snapshots" = "formacion/semana-05.md" },
+    { "06 · Documentación y selección" = "formacion/semana-06.md" },
+    { "07 · CI/CD y producción" = "formacion/semana-07.md" },
+    { "08 · PoC y evaluación" = "formacion/semana-08.md" },
+  ] },
+  { "dbt Cloud" = [
+    { "Primeros pasos" = "dbt-cloud/configuracion.md" },
+    { "Equivalencias Core / Cloud" = "dbt-cloud/equivalencias.md" },
+    { "Jobs y CI/CD" = "dbt-cloud/jobs.md" },
+  ] },
+  { "Referencia" = [
+    { "Comandos" = "referencia/comandos.md" },
+    { "Estándares" = "referencia/estandares.md" },
+    { "Troubleshooting" = "referencia/troubleshooting.md" },
+    { "Recursos oficiales" = "referencia/recursos.md" },
+  ] },
+  { "Equipo" = [
+    { "Contribuir desde el navegador" = "equipo/contribuir.md" },
+    { "Prueba de acceso" = "equipo/prueba-acceso.md" },
+  ] },
+]
+
+[project.theme]
+language = "es"
+font = false
+features = [
+  "navigation.tabs",
+  "navigation.sections",
+  "navigation.top",
+  "navigation.footer",
+  "toc.follow",
+  "content.code.copy",
+]
+
+[[project.theme.palette]]
+scheme = "default"
+primary = "indigo"
+accent = "deep orange"
+toggle.icon = "material/weather-night"
+toggle.name = "Activar modo oscuro"
+
+[[project.theme.palette]]
+scheme = "slate"
+primary = "indigo"
+accent = "deep orange"
+toggle.icon = "material/weather-sunny"
+toggle.name = "Activar modo claro"
+
+[project.markdown_extensions]
+admonition = {}
+attr_list = {}
+md_in_html = {}
+tables = {}
+pymdownx.details = {}
+pymdownx.tabbed.alternate_style = true
+pymdownx.tasklist.custom_checkbox = true
+pymdownx.superfences.custom_fences = [
+  { name = "mermaid", class = "mermaid", format = "pymdownx.superfences.fence_code_format" },
+]

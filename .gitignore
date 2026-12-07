@@ -1,0 +1,8 @@
+site/
+.venv/
+__pycache__/
+.cache/
+.zensical/
+.env
+*.pem
+*.p8

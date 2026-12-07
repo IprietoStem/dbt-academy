@@ -1,0 +1,51 @@
+name: Documentation - publish approved demo
+on:
+  workflow_dispatch:
+    inputs:
+      approved:
+        description: 'Confirmo que el contenido y la visibilidad de Pages están autorizados'
+        required: true
+        type: boolean
+        default: false
+permissions:
+  contents: read
+concurrency:
+  group: docs-pages
+  cancel-in-progress: false
+jobs:
+  build:
+    if: inputs.approved && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      pages: read
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-python@v6
+        with:
+          python-version: '3.12'
+      - uses: actions/configure-pages@v6
+        id: pages
+      - run: python -m pip install -r requirements.txt
+      - run: python scripts/check_docs.py
+      - name: Configure canonical site URL
+        env:
+          SITE_URL: ${{ steps.pages.outputs.base_url }}
+        run: python scripts/set_site_url.py
+      - run: zensical build --clean
+      - run: test -s site/index.html
+      - uses: actions/upload-pages-artifact@v5
+        with:
+          path: site/
+  deploy:
+    needs: build
+    runs-on: ubuntu-latest
+    permissions:
+      pages: write
+      id-token: write
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - uses: actions/deploy-pages@v5
+        id: deployment

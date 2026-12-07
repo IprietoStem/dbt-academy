@@ -1,0 +1,23 @@
+# Plantilla opcional. NO activa por defecto.
+# Copiar a .github/workflows/self-hosted-build.yml solo tras aprobación IT.
+# Requiere un runner dedicado Linux con Python 3.12 y acceso a paquetes autorizados.
+name: Documentation - approved self-hosted build
+on:
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  build:
+    if: github.ref == 'refs/heads/main'
+    runs-on: [self-hosted, linux, zensical-docs]
+    steps:
+      - uses: actions/checkout@v7
+      - run: python3 -m venv .venv
+      - run: .venv/bin/python -m pip install -r requirements.txt
+      - run: .venv/bin/python scripts/check_docs.py
+      - run: .venv/bin/zensical build --clean
+      - run: test -s site/index.html
+      - uses: actions/upload-artifact@v4
+        with:
+          name: zensical-self-hosted-site
+          path: site/
