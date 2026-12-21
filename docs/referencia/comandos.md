@@ -1,5 +1,4 @@
-# Chuleta de comandos rápidos { #chuleta }
-
+# Chuleta de comandos rápidos
 
 Referencia rápida para tener a mano. Recoge los comandos, la sintaxis y las plantillas más usados del día a día; cada uno se explica en detalle en su capítulo.
 
