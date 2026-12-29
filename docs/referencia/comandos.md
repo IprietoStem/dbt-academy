@@ -1,27 +1,51 @@
 # Chuleta de comandos rápidos
 
-Referencia rápida para tener a mano. Recoge los comandos, la sintaxis y las plantillas más usados del día a día; cada uno se explica en detalle en su capítulo.
+Referencia rápida basada en la Chuleta de dbt v1.0, adaptada a dbt Studio. Recoge los comandos, la sintaxis y las plantillas más usados del día a día; cada uno se explica en detalle en su capítulo de la guía.
 
 
-## Entorno y proyecto
+## Dónde se ejecutan en dbt Studio
 
-| Comando | Qué hace |
+En el equipo los comandos se escriben en la **barra de comandos** de dbt Studio, sin `uv` ni entorno virtual. Varios tienen además un botón equivalente:
+
+| Comando | Alternativa en Studio |
 |---|---|
-| `uv sync` | Crea o actualiza `.venv` con las versiones de `pyproject.toml` y `uv.lock`. |
-| `.venv\Scripts\activate` · `source .venv/bin/activate` | Activa el entorno virtual (Windows · macOS/Linux). |
-| `uv run dbt <comando>` | Ejecuta dbt con el entorno del proyecto sin activarlo. |
-| `dbt --version` | Muestra las versiones de dbt Core y de los adaptadores. |
-| `dbt init --skip-profile-setup <nombre>` | Crea un proyecto nuevo sin preguntar por la conexión. |
-| `dbt debug` | Comprueba instalación, proyecto, perfil y conexión. |
-| `dbt deps` | Instala los packages de `packages.yml`. |
-| `dbt clean` | Borra las carpetas de `clean-targets` (`target/`, `dbt_packages/`). |
+| `dbt show` | **Preview** |
+| `dbt compile` | **Compile** |
+| `dbt run` | **Build › Run** |
+| `dbt build` | **Build** |
+| `dbt test` | **Build › Test** |
+| Estilo SQL (SQLFluff) | **Lint** y **Format** |
+| Ver dependencias | **Lineage** |
+| Logs y SQL de ejecuciones anteriores | **Invocation History** |
 
-*Comandos de entorno*
+Algunos comandos del curso no se usan en Studio:
+
+| Comando | En Studio |
+|---|---|
+| `dbt init` | El proyecto se crea desde la plataforma (**Initialize dbt project**). |
+| `dbt debug` | **Test connection** en la configuración de credenciales. |
+| `dbt docs generate` · `dbt docs serve` | La documentación se publica con un job de Orchestration (semana 06). |
+| `--target` · `--profiles-dir` | No hay `profiles.yml`: el entorno lo decide la plataforma. |
+
+Las equivalencias completas están en [Equivalencias Core → Studio](../dbt-cloud/equivalencias.md).
+
+??? note "Entorno local con dbt Core (curso de Udemy)"
+
+    | Comando | Qué hace |
+    |---|---|
+    | `uv sync` | Crea o actualiza `.venv` con las versiones de `pyproject.toml` y `uv.lock`. |
+    | `.venv\Scripts\activate` · `source .venv/bin/activate` | Activa el entorno virtual (Windows · macOS/Linux). |
+    | `uv run dbt <comando>` | Ejecuta dbt con el entorno del proyecto sin activarlo. |
+    | `dbt --version` | Muestra las versiones de dbt Core y de los adaptadores. |
+    | `dbt init --skip-profile-setup <nombre>` | Crea un proyecto nuevo sin preguntar por la conexión. |
+    | `dbt debug` | Comprueba instalación, proyecto, perfil y conexión. |
+    | `dbt clean` | Borra las carpetas de `clean-targets` (`target/`, `dbt_packages/`). |
 
 ## Construir y probar
 
 | Comando | Qué hace |
 |---|---|
+| `dbt deps` | Instala los packages de `packages.yml`. |
 | `dbt run` | Construye los modelos (tablas, vistas, incrementales). |
 | `dbt test` | Ejecuta los tests de datos y los unit tests. |
 | `dbt build` | Seeds, snapshots, modelos y tests en orden del DAG. **El comando más habitual.** |
@@ -60,7 +84,7 @@ Referencia rápida para tener a mano. Recoge los comandos, la sintaxis y las pla
 
 *Sintaxis de selección (con -s o --select)*
 
-!!! info "En dbt 1.12: selectores en dbt 1.12"
+!!! info "Selectores en dbt 1.12"
 
     En dbt 1.12 un selector de `selectors.yml` se puede usar dentro de `--select` y combinarse con otros métodos: `dbt run -s selector:dim_except_listings_w_hosts`. En dbt 1.11 se usa `dbt run --selector dim_except_listings_w_hosts`.
 
@@ -68,14 +92,14 @@ Referencia rápida para tener a mano. Recoge los comandos, la sintaxis y las pla
 
 | Flag | Para qué |
 |---|---|
-| `--target prod` (`-t prod`) | Usa otro target de `profiles.yml`. |
+| `--target prod` (`-t prod`) | Usa otro target de `profiles.yml` (solo Core). |
 | `--full-refresh` | Reconstruye desde cero los modelos incrementales. |
 | `--vars '{"clave": "valor"}'` | Pasa variables al proyecto. |
 | `--threads 8` | Cambia el paralelismo para esta ejecución. |
 | `--fail-fast` (`-x`) | Detiene la ejecución en el primer error. |
 | `--debug` (`-d`) | Muestra el detalle de lo que hace dbt, incluido el SQL. |
 | `--empty` | Construye los modelos sin filas (valida SQL y esquema muy rápido). |
-| `--profiles-dir <ruta>` | Usa el `profiles.yml` de otra carpeta. |
+| `--profiles-dir <ruta>` | Usa el `profiles.yml` de otra carpeta (solo Core). |
 | `--sample "3 days"` | Construye con un subconjunto temporal de datos (requiere `event_time`). |
 | `--state <ruta>` | Manifest con el que comparar (`state:modified`). |
 | `--defer` · `--favor-state` | Lee de otro entorno los modelos no construidos (Slim CI). |
@@ -97,7 +121,7 @@ Referencia rápida para tener a mano. Recoge los comandos, la sintaxis y las pla
 | `{{ env_var('NOMBRE') }}` | Lee una variable de entorno. |
 | `{% if is_incremental() %} … {% endif %}` | Filtro que solo se aplica en ejecuciones incrementales. |
 | `{{ this }}` | El objeto que está construyendo el modelo actual. |
-| `{{ target.name }}` | Nombre del target en uso (`dev`, `prod`…). |
+| `{{ target.name }}` | Nombre del target en uso. En dbt Cloud depende de cómo esté configurado el entorno: compruébalo antes de usarlo en condiciones. |
 | `{{ log('mensaje', info=True) }}` | Escribe un mensaje en la salida de dbt. |
 
 *Funciones Jinja más usadas*
@@ -107,13 +131,13 @@ Referencia rápida para tener a mano. Recoge los comandos, la sintaxis y las pla
 | Ruta | Contenido |
 |---|---|
 | `dbt_project.yml` | Configuración del proyecto. |
-| `profiles.yml` | Conexiones y targets (fuera de Git). |
+| `profiles.yml` | Conexiones y targets (solo Core, fuera de Git). |
 | `packages.yml` | Packages que instala `dbt deps`. |
-| `target/compiled/` | SQL compilado (el `SELECT` con el Jinja resuelto). |
+| `target/compiled/` | SQL compilado (el `SELECT` con el Jinja resuelto). En Studio, **Compile** o **Invocation History**. |
 | `target/run/` | SQL ejecutado (con el DDL o DML completo). |
 | `target/manifest.json` | Descripción completa del proyecto y su DAG. |
 | `target/run_results.json` | Resultado de la última ejecución. |
-| `logs/dbt.log` | Log detallado de las ejecuciones. |
+| `logs/dbt.log` | Log detallado de las ejecuciones. En Studio, **Invocation History**. |
 
 *Dónde está cada cosa*
 

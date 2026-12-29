@@ -1,1116 +1,586 @@
-# Semana 02 · Modelado y arquitectura
+# Semana 02 · Modelos, capas y configuración
 
-**6 horas** · Objetivo: construir un DAG mantenible, con fuentes declaradas, granularidad explícita y modelos organizados correctamente.
+**Duración:** 6 horas · **Objetivo:** construir un DAG mantenible, con fuentes declaradas, granularidad explícita y modelos organizados y configurados correctamente.
 
-## Bloque 3. Modelos
+## Bloque 3. Modelos y arquitectura (6 h)
 
-En dbt, los modelos son la base de las transformaciones de datos. Permiten transformar las tablas originales en conjuntos de datos limpios, estructurados y preparados para su consumo.
+!!! info "Qué vas a aprender"
 
-En este bloque aprenderemos:
+    - Qué es un modelo dbt y cómo se estructura su SQL.
+    - Cómo declarar dependencias con `source()` y `ref()`.
+    - Cómo organizar los modelos en capas (`src_`, `dim_`, `fct_`, `mart_`).
+    - Cómo definir la granularidad y evitar que un join multiplique filas.
+    - Cómo se configuran los modelos y qué configuración prevalece.
+    - Cómo decide dbt en qué base de datos, esquema y con qué nombre se crea cada objeto.
+    - Qué convenciones de nombres y estilo SQL seguimos.
 
-- Qué es un modelo dbt y cómo funciona.
-- Cómo utilizar `source()` y `ref()` para declarar dependencias.
-- Cómo organizar los modelos en capas.
-- Cómo definir la granularidad de los modelos.
-- Cómo configurar modelos y gestionar la herencia.
-- Cómo determina dbt dónde se crean los objetos en Snowflake.
-- Qué convenciones de nombres y SQL se recomiendan.
+!!! note "Fuentes"
+
+    Contenido basado en los capítulos 4.1–4.2 y 5 de la Guía de aprendizaje de dbt. Los comandos están resumidos en [Comandos](../referencia/comandos.md).
+
+### Resumen rápido
+
+- Un modelo es un fichero `.sql` con un único `SELECT`; dbt genera el `CREATE`.
+- `source()` para las tablas de origen y `ref()` para los modelos: nunca nombres físicos.
+- Cada capa tiene una responsabilidad: `src_` renombra, `dim_`/`fct_` limpian y modelan, `mart_` responde a negocio.
+- La granularidad se define **antes** de escribir el join.
+- La configuración más específica gana: `config()` > YAML > `dbt_project.yml`.
+- Por defecto, el esquema configurado se **concatena** al del target: `DEV` + `mart` = `DEV_MART`.
 
 ---
 
-### 3.0. Cómo funciona un modelo dbt
+### 3.1. Cómo funciona un modelo dbt
 
-Un modelo dbt es un fichero `.sql` dentro de la carpeta `models/` que contiene una consulta `SELECT`.
+Un modelo dbt es un fichero `.sql` dentro de `models/` que contiene una consulta `SELECT`. dbt la usa para crear un objeto en Snowflake según la materialización configurada: una vista si es `view`, una tabla si es `table`.
 
-dbt utiliza esta consulta para crear un objeto en el warehouse, dependiendo de la materialización configurada.
-
-Por ejemplo:
-
-```sql title="models/staging/stg_orders.sql"
-select
-    order_id,
-    customer_id,
-    order_date
-from {{ source('ecommerce', 'orders') }}
+```sql title="models/src/src_listings.sql"
+WITH raw_listings AS (
+    SELECT * FROM {{ source('airbnb', 'listings') }}
+)
+SELECT
+    id AS listing_id,
+    name AS listing_name,
+    listing_url,
+    room_type,
+    minimum_nights,
+    host_id,
+    price AS price_str,
+    created_at,
+    updated_at
+FROM raw_listings
 ```
-
-Este fichero define el modelo `stg_orders`.
-
-Si su materialización es `view`, dbt creará una vista. Si es `table`, creará una tabla.
 
 #### Reglas principales
 
-- **Nombre:** el nombre del fichero determina el nombre del modelo. Por ejemplo, `stg_orders.sql` crea por defecto un objeto llamado `STG_ORDERS` en Snowflake.
-- **SQL:** normalmente contiene una única consulta `SELECT`. No es necesario escribir instrucciones `CREATE`, `INSERT` o `MERGE`, porque dbt las genera según la materialización.
-- **Dependencias:** se declaran mediante `ref()` para modelos y seeds, y `source()` para fuentes externas.
-- **Punto y coma:** no se añade `;` al final del SQL, ya que dbt puede envolver la consulta dentro de otra sentencia.
-- **Unicidad:** los nombres de los modelos deben ser únicos dentro del proyecto, aunque estén en carpetas diferentes.
+- **Nombre:** el nombre del fichero es el nombre del modelo. `src_listings.sql` crea por defecto un objeto `SRC_LISTINGS`.
+- **SQL:** una única consulta `SELECT`. No escribas `CREATE`, `INSERT` ni `MERGE`: dbt los genera.
+- **Dependencias:** se declaran con `ref()` (modelos y seeds) y `source()` (tablas de origen).
+- **Punto y coma:** no se pone `;` al final, porque dbt envuelve la consulta dentro de otra sentencia.
+- **Unicidad:** los nombres de modelo son únicos en todo el proyecto, aunque estén en carpetas distintas.
 
 #### Estructura recomendada de un modelo
 
-Se recomienda organizar el SQL utilizando CTE (*Common Table Expressions*).
+El SQL se organiza en CTE (*Common Table Expressions*), en tres partes:
 
-La estructura habitual tiene tres partes:
+1. **CTE de importación:** una por cada modelo del que depende, al principio.
+2. **CTE de transformación:** filtros, joins, cálculos y reglas de negocio.
+3. **SELECT final:** las columnas que devuelve el modelo.
 
-1. **CTE de importación:** identifica los modelos de los que depende.
-2. **CTE de transformación:** aplica filtros, joins, cálculos y reglas de negocio.
-3. **SELECT final:** devuelve las columnas del modelo.
-
-Ejemplo:
-
-```sql title="models/marts/fct_orders.sql"
-with orders as (
-    select *
-    from {{ ref('stg_orders') }}
+```sql title="models/dim/dim_listings_w_hosts.sql"
+WITH l AS (
+    SELECT * FROM {{ ref('dim_listings_cleansed') }}
 ),
-
-payments as (
-    select *
-    from {{ ref('int_orders__payments') }}
-),
-
-final as (
-    select
-        o.order_id,
-        o.customer_id,
-        o.order_date,
-        o.order_status,
-        o.updated_at,
-        coalesce(p.total_paid, 0) as total_paid
-    from orders o
-    left join payments p
-        on o.order_id = p.order_id
+h AS (
+    SELECT * FROM {{ ref('dim_hosts_cleansed') }}
 )
-
-select
-    order_id,
-    customer_id,
-    order_date,
-    order_status,
-    updated_at,
-    total_paid
-from final
+SELECT
+    l.listing_id,
+    l.listing_name,
+    l.room_type,
+    l.minimum_nights,
+    l.price,
+    l.host_id,
+    h.host_name,
+    h.is_superhost AS host_is_superhost,
+    l.created_at,
+    GREATEST(l.updated_at, h.updated_at) AS updated_at
+FROM l
+LEFT JOIN h ON h.host_id = l.host_id
 ```
 
-Esta estructura permite identificar las dependencias al principio y separar la lógica de transformación del resultado final.
+Así se ven las dependencias de un vistazo y la lógica queda separada del resultado.
 
-**Buena práctica:** utilizar `SELECT *` puede resultar útil en las CTE de importación, pero es recomendable seleccionar explícitamente las columnas en el resultado final de los modelos de negocio.
+!!! tip "`SELECT *`"
+
+    `SELECT *` es cómodo en las CTE de importación, pero en el resultado final de los modelos de negocio conviene listar las columnas. Así un cambio en el origen no altera en silencio lo que ve el usuario.
 
 ---
 
-### 3.1–3.5. SQL, ref, source y dependencias
+### 3.2. `source()` y `ref()`: declarar dependencias
 
-dbt utiliza dos funciones principales para declarar las dependencias entre recursos:
+dbt usa dos funciones para saber de qué depende cada modelo:
 
-- **`source()`** identifica tablas externas que no son gestionadas por dbt.
-- **`ref()`** identifica modelos, seeds y otros recursos compatibles gestionados por dbt.
+- **`source()`** apunta a tablas que dbt no gestiona: las de `RAW`.
+- **`ref()`** apunta a modelos, seeds y snapshots del proyecto.
 
-Ambas funciones permiten construir el DAG (*Directed Acyclic Graph*), que representa las dependencias y el orden de ejecución de los modelos.
+Con ellas dbt construye el **DAG**, decide el orden de ejecución y dibuja el linaje.
 
-#### source(): declarar tablas externas
+#### `source()`: declarar las tablas de origen
 
-Las fuentes se definen normalmente en ficheros YAML.
+Las fuentes se declaran en un fichero YAML:
 
-Ejemplo:
-
-```yaml title="models/staging/_ecommerce__sources.yml"
+```yaml title="models/sources.yml"
 version: 2
 
 sources:
-  - name: ecommerce
-    database: TRAINING
-    schema: RAW
+  - name: airbnb
+    schema: raw
     tables:
-      - name: orders
-        identifier: RAW_ORDERS
+      - name: listings
+        identifier: raw_listings
 
-      - name: customers
-        identifier: RAW_CUSTOMERS
+      - name: hosts
+        identifier: raw_hosts
 
-      - name: payments
-        identifier: RAW_PAYMENTS
+      - name: reviews
+        identifier: raw_reviews
 ```
 
-En este ejemplo:
-
-- `ecommerce` es el nombre lógico de la fuente.
-- `TRAINING` es la base de datos de Snowflake.
-- `RAW` es el esquema donde están las tablas originales.
-- `orders`, `customers` y `payments` son los nombres utilizados dentro de dbt.
-- `identifier` indica el nombre físico de cada tabla.
-
-Para consultar la tabla original de pedidos:
+- `airbnb` es el nombre lógico de la fuente.
+- `raw` es el esquema donde están las tablas. Si no se indica `database`, se usa la de la conexión (`AIRBNB`).
+- `listings`, `hosts` y `reviews` son los nombres que se usan dentro de dbt.
+- `identifier` es el nombre físico de la tabla.
 
 ```sql
-select *
-from {{ source('ecommerce', 'orders') }}
+SELECT * FROM {{ source('airbnb', 'listings') }}
 ```
 
-dbt resuelve esta referencia a:
+dbt lo resuelve como:
 
 ```sql
-select *
-from TRAINING.RAW.RAW_ORDERS
+SELECT * FROM AIRBNB.raw.raw_listings
 ```
 
-Esto evita escribir referencias físicas directamente en los modelos.
+Como Snowflake no distingue mayúsculas sin comillas, es la misma tabla que `AIRBNB.RAW.RAW_LISTINGS`.
 
-#### ref(): declarar dependencias entre modelos
+!!! tip "Por qué declarar las fuentes"
 
-La función `ref()` permite utilizar otro modelo sin conocer su ubicación física.
+    Si mañana las tablas de origen cambian de esquema, se cambia una línea del YAML y no cada modelo. Además, las fuentes aparecen en el linaje y se les pueden poner tests y controles de frescura (semana 05).
 
-Ejemplo:
+#### `ref()`: dependencias entre modelos
 
 ```sql
-select *
-from {{ ref('stg_orders') }}
+SELECT * FROM {{ ref('src_listings') }}
 ```
 
-dbt identifica que el modelo actual depende de `stg_orders`.
+Con `ref()`, dbt:
 
-Además:
+- Resuelve la base de datos y el esquema del entorno en el que estás (tu `DEV_<USUARIO>`, el de CI, el de producción).
+- Registra la dependencia en el DAG.
+- Ejecuta los modelos en el orden correcto.
 
-- Resuelve automáticamente la base de datos y el esquema.
-- Identifica las dependencias entre modelos.
-- Permite trabajar con diferentes entornos.
-- Facilita la ejecución de modelos en el orden correcto.
+!!! warning "Nunca nombres físicos"
 
-**Importante:** si un modelo depende de otro, debe utilizar `ref()` en lugar de escribir directamente el nombre físico de la tabla.
-
-#### Ejemplo de modelo staging
-
-```sql title="models/staging/stg_orders.sql"
-select
-    cast(order_id as number) as order_id,
-    cast(customer_id as number) as customer_id,
-    cast(order_date as date) as order_date,
-    lower(trim(status)) as order_status,
-    cast(updated_at as timestamp_ntz) as updated_at
-from {{ source('ecommerce', 'orders') }}
-```
-
-Este modelo:
-
-1. Lee la tabla original `RAW_ORDERS`.
-2. Convierte los identificadores a tipo numérico.
-3. Convierte las fechas a los tipos correspondientes.
-4. Normaliza el estado del pedido.
-5. Genera un conjunto de datos preparado para otras transformaciones.
+    Si un modelo lee `AIRBNB.DEV.SRC_LISTINGS` escrito a mano, en producción seguirá leyendo de desarrollo, dbt no sabrá que existe esa dependencia y el orden de ejecución puede fallar. Usa siempre `ref()` o `source()`.
 
 ---
 
-### 3.6. Capas del proyecto
+### 3.3. Capas del proyecto
 
-En dbt se recomienda organizar los modelos en diferentes capas, separando las responsabilidades de transformación.
+El curso organiza los modelos en cuatro capas:
 
-Las capas principales son:
-
-| Capa | Prefijo | Responsabilidad | Materialización habitual |
-|---|---|---|---|
-| Sources | `source()` | Declarar las tablas originales. | No aplica |
-| Staging | `stg_` | Renombrar columnas, convertir tipos y normalizar datos. | View |
-| Intermediate | `int_` | Realizar joins, agregaciones y lógica reutilizable. | View o ephemeral |
-| Marts | `dim_`, `fct_` | Crear dimensiones y hechos preparados para análisis. | Table o incremental |
-
-#### Arquitectura del proyecto
+| Capa | Prefijo | Carpeta | Responsabilidad | Materialización en el curso |
+|---|---|---|---|---|
+| Sources | `source()` | `models/sources.yml` | Declarar las tablas de origen | No aplica |
+| Source models | `src_` | `models/src/` | Renombrar columnas, sin lógica | `ephemeral` |
+| Dimensiones y hechos | `dim_`, `fct_` | `models/dim/`, `models/fct/` | Limpiar, tipar y modelar entidades y eventos | `table` / `incremental` |
+| Marts | `mart_` | `models/mart/` | Responder a una pregunta de negocio | `table` |
 
 ```mermaid
 graph LR
-    R1[RAW_ORDERS] --> S1[stg_orders]
-    R2[RAW_PAYMENTS] --> S2[stg_payments]
-    S2 --> I[int_orders__payments]
-    S1 --> F[fct_orders]
-    I --> F
+    RL[RAW_LISTINGS] --> SL[src_listings]
+    RH[RAW_HOSTS] --> SH[src_hosts]
+    RR[RAW_REVIEWS] --> SR[src_reviews]
+    SL --> DL[dim_listings_cleansed]
+    SH --> DH[dim_hosts_cleansed]
+    DL --> DLH[dim_listings_w_hosts]
+    DH --> DLH
+    SR --> FR[fct_reviews]
+    FR --> MF[mart_fullmoon_reviews]
 ```
 
-El flujo de transformación es:
+Las capas son una convención de diseño, no algo que dbt obligue.
 
-1. **RAW:** contiene los datos originales.
-2. **Staging:** limpia y normaliza los datos.
-3. **Intermediate:** aplica transformaciones reutilizables.
-4. **Marts:** genera modelos preparados para su consumo.
+#### Source models (`src_`)
 
-Las capas son convenciones de diseño y no carpetas obligatorias de dbt.
+Primera capa sobre RAW. Solo renombra columnas para que todo el proyecto use los mismos nombres (`id` → `listing_id`). No filtra ni calcula: si los datos de origen están mal, aquí siguen igual.
 
-#### Staging
+#### Dimensiones (`dim_`) y hechos (`fct_`)
 
-Los modelos staging representan la primera transformación sobre las fuentes.
+- **Dimensiones:** entidades que describen el negocio, una fila por entidad. `dim_listings_cleansed` limpia los anuncios:
 
-Sus responsabilidades habituales son:
+    ```sql title="models/dim/dim_listings_cleansed.sql"
+    WITH src_listings AS (
+        SELECT * FROM {{ ref('src_listings') }}
+    )
+    SELECT
+        listing_id,
+        listing_name,
+        room_type,
+        CASE
+            WHEN minimum_nights = 0 THEN 1
+            ELSE minimum_nights
+        END AS minimum_nights,
+        host_id,
+        REPLACE(price_str, '$')::NUMBER(10, 2) AS price,
+        created_at,
+        updated_at
+    FROM src_listings
+    ```
 
-- Convertir tipos de datos.
-- Renombrar columnas.
-- Normalizar valores.
-- Aplicar transformaciones sencillas.
-- Mantener una estructura cercana a los datos originales.
+- **Hechos:** eventos o transacciones, una fila por evento. `fct_reviews` tiene una fila por reseña; en la semana 03 se convierte en incremental.
 
-Ejemplo:
+#### Marts (`mart_`)
 
-```sql title="models/staging/stg_orders.sql"
-select
-    cast(order_id as number) as order_id,
-    cast(customer_id as number) as customer_id,
-    cast(order_date as date) as order_date,
-    lower(trim(status)) as order_status,
-    cast(updated_at as timestamp_ntz) as updated_at
-from {{ source('ecommerce', 'orders') }}
-```
+Modelos que responden a una pregunta concreta. `mart_fullmoon_reviews` cruza las reseñas con las fechas de luna llena para saber si las reseñas son peores esas noches. Lo construirás en la semana 05, cuando veas los seeds.
 
-#### Intermediate
+#### Otras convenciones
 
-Los modelos intermediate encapsulan transformaciones que pueden reutilizarse en otros modelos.
+La guía de estilo de dbt Labs usa otros prefijos. Los conceptos son los mismos:
 
-Por ejemplo, si un pedido puede tener varios pagos, es recomendable agregarlos antes de unirlos con los pedidos.
-
-```sql title="models/intermediate/int_orders__payments.sql"
-select
-    order_id,
-    sum(amount) as total_paid
-from {{ ref('stg_payments') }}
-where payment_status = 'completed'
-group by order_id
-```
-
-Este modelo devuelve una fila por pedido con el importe total pagado.
-
-#### Marts
-
-Los marts contienen modelos preparados para el análisis y consumo de datos.
-
-Normalmente se dividen en:
-
-- **Dimensiones (`dim_`):** representan entidades como clientes o productos.
-- **Hechos (`fct_`):** representan eventos o transacciones como pedidos y pagos.
-
-Ejemplo:
-
-```sql title="models/marts/fct_orders.sql"
-select
-    o.order_id,
-    o.customer_id,
-    o.order_date,
-    o.order_status,
-    o.updated_at,
-    coalesce(p.total_paid, 0) as total_paid
-from {{ ref('stg_orders') }} o
-left join {{ ref('int_orders__payments') }} p
-    on o.order_id = p.order_id
-```
-
-Este modelo combina los pedidos con el importe total pagado.
-
-#### Diferentes convenciones de capas
-
-No todos los proyectos utilizan exactamente la misma estructura.
-
-| Convención | Alternativa | Explicación |
+| Curso | dbt Labs | Función |
 |---|---|---|
-| `stg_` | `src_` | Primera capa de transformación sobre las fuentes. |
-| `int_` | Modelos intermedios dentro de otras capas | Transformaciones reutilizables. |
-| `dim_`, `fct_` | Modelos organizados por área de negocio | Modelos finales de análisis. |
-| Carpeta `marts/` | Carpetas `finance/`, `marketing/`, etc. | Organización según el dominio de negocio. |
+| `src_` | `stg_` | Primera capa sobre las fuentes |
+| — | `int_` | Lógica intermedia reutilizable (joins, agregaciones) |
+| `dim_`, `fct_` | `dim_`, `fct_` | Entidades y eventos |
+| `mart_` | Carpetas por dominio (`finance/`, `marketing/`) | Modelos para negocio |
 
-Lo importante es mantener una estructura consistente dentro del proyecto.
+En el equipo seguimos la convención del curso ([Estándares](../referencia/estandares.md)). Lo importante es ser consistente.
 
-#### Diferencia respecto a un ETL tradicional
+!!! abstract "Si vienes del ETL clásico"
 
-En un ETL tradicional es habitual concentrar varias transformaciones en un único proceso.
-
-En dbt se recomienda dividir la lógica en modelos independientes.
-
-Esto permite:
-
-- Reutilizar transformaciones.
-- Probar cada modelo por separado.
-- Identificar errores más fácilmente.
-- Comprender las dependencias.
-- Facilitar el mantenimiento.
-
-Sin embargo, dividir excesivamente los modelos también puede complicar el proyecto. Se recomienda separar por responsabilidades y no crear un modelo nuevo por cada CTE.
+    En un ETL es habitual concentrar muchas transformaciones en un único proceso. En dbt se reparten en modelos pequeños: así se reutilizan, se prueban por separado y un error se localiza enseguida. Pero tampoco hay que pasarse: separa por responsabilidades, no crees un modelo por cada CTE.
 
 ---
 
-### 3.7–3.10. Granularidad, nombres, herencia y modularidad
+### 3.4. Granularidad
 
-#### Granularidad
+La **granularidad** dice qué representa cada fila de un modelo.
 
-La granularidad define qué representa cada fila de un modelo.
+| Modelo | Una fila por… | Clave |
+|---|---|---|
+| `dim_listings_cleansed` | anuncio | `listing_id` |
+| `dim_hosts_cleansed` | anfitrión | `host_id` |
+| `dim_listings_w_hosts` | anuncio | `listing_id` |
+| `fct_reviews` | reseña | no hay clave natural; se genera en la semana 03 |
 
-Ejemplos:
+Hay que definirla **antes** de escribir el join, porque un join puede multiplicar filas sin dar ningún error.
 
-| Modelo | Granularidad |
-|---|---|
-| `fct_orders` | Una fila por pedido. |
-| `fct_order_items` | Una fila por línea de pedido. |
-| `dim_customers` | Una fila por cliente. |
-| `dim_products` | Una fila por producto. |
+- **Anuncios + anfitriones:** cada anuncio tiene un solo anfitrión, así que `dim_listings_w_hosts` mantiene una fila por anuncio, siempre que `host_id` sea único en `dim_hosts_cleansed`.
+- **Anuncios + reseñas:** un anuncio tiene muchas reseñas. Si se unen directamente, cada anuncio aparece tantas veces como reseñas tenga y cualquier `SUM(price)` sale multiplicado.
 
-Es fundamental definir la granularidad antes de construir los joins.
-
-Por ejemplo, un pedido puede tener varios pagos.
-
-Si se unen directamente las tablas de pedidos y pagos, un mismo pedido puede aparecer varias veces.
-
-Para evitarlo, primero se agregan los pagos:
+Para añadir datos de reseñas a un modelo de anuncios, primero se agregan las reseñas al nivel del anuncio:
 
 ```sql
-select
-    order_id,
-    sum(amount) as total_paid
-from {{ ref('stg_payments') }}
-group by order_id
+WITH reviews_por_listing AS (
+    SELECT
+        listing_id,
+        COUNT(*) AS num_reviews,
+        MAX(review_date) AS last_review_date
+    FROM {{ ref('fct_reviews') }}
+    GROUP BY listing_id
+)
+SELECT
+    l.listing_id,
+    l.listing_name,
+    COALESCE(r.num_reviews, 0) AS num_reviews,
+    r.last_review_date
+FROM {{ ref('dim_listings_cleansed') }} AS l
+LEFT JOIN reviews_por_listing AS r ON r.listing_id = l.listing_id
 ```
 
-Después se unen con los pedidos.
+El resultado mantiene una fila por anuncio.
 
-De esta forma, el resultado mantiene una fila por pedido, siempre que `stg_orders` también tenga una única fila por `order_id`.
+!!! tip "Comprobación rápida"
 
-#### Nombres de modelos
-
-Se recomienda utilizar prefijos que permitan identificar la función de cada modelo.
-
-- `stg_`: staging.
-- `int_`: intermediate.
-- `dim_`: dimensiones.
-- `fct_`: hechos.
-
-Los nombres deben ser descriptivos y utilizar `snake_case`.
-
-#### Herencia de configuración
-
-Las configuraciones generales pueden heredarse desde `dbt_project.yml`.
-
-Cuando un modelo tiene una configuración más específica, esta prevalece sobre la general.
-
-Este comportamiento se desarrolla en el apartado 3.11.
-
-#### Modularidad
-
-La modularidad consiste en dividir las transformaciones en modelos con responsabilidades claras.
-
-Un modelo debe resolver una necesidad concreta.
-
-Por ejemplo:
-
-- `stg_payments`: limpia los pagos originales.
-- `int_orders__payments`: calcula el total pagado por pedido.
-- `fct_orders`: construye el modelo final de pedidos.
-
-Esto facilita la reutilización y evita duplicar lógica.
+    Después de un join, compara `COUNT(*)` con `COUNT(DISTINCT clave)`. Si no coinciden, el join ha multiplicado filas. En la semana 05 esto se automatiza con el test `unique`.
 
 ---
 
-### 3.11. Configuración y herencia de modelos
+### 3.5. Configuración de modelos y herencia
 
-Los modelos dbt pueden configurarse en tres lugares.
+Un modelo se puede configurar en tres sitios:
 
-| Prioridad | Ubicación | Uso |
+| Prioridad | Dónde | Uso |
 |---|---|---|
-| 1. Menor | `dbt_project.yml` | Configuración general del proyecto o de una carpeta. |
-| 2. Intermedia | Fichero YAML de propiedades | Configuración específica de un modelo. |
-| 3. Mayor | `{{ config(...) }}` | Configuración directamente en el SQL. |
+| 1 (menor) | `dbt_project.yml` | Todo el proyecto o una carpeta |
+| 2 | Fichero YAML de propiedades | Un modelo concreto |
+| 3 (mayor) | `{{ config(...) }}` en el SQL | Un modelo concreto |
 
-**Regla:** cuando una misma configuración aparece en varios lugares, prevalece la de mayor prioridad.
+**Regla:** si la misma configuración aparece en varios sitios, gana la más específica.
 
-#### Configuración desde dbt_project.yml
+#### Desde `dbt_project.yml`
 
-Ejemplo:
+Esta es la configuración del curso:
 
 ```yaml title="dbt_project.yml"
 models:
-  ecommerce:
+  airbnb:
     +materialized: view
-
-    staging:
-      +materialized: view
-
-    intermediate:
-      +materialized: ephemeral
-
-    marts:
+    dim:
       +materialized: table
+    src:
+      +materialized: ephemeral
+    fct:
+      +tags: ['fact']
 ```
 
-En este ejemplo, `ecommerce` representa el nombre del proyecto dbt.
+- `airbnb` es el nombre del proyecto (el `name:` de `dbt_project.yml`).
+- `dim`, `src` y `fct` son carpetas dentro de `models/`.
+- El `+` indica que es una configuración que se hereda hacia abajo.
 
-Con esta configuración:
+Con ella, los modelos de `src/` son `ephemeral`, los de `dim/` son tablas y el resto son vistas.
 
-- Los modelos de `staging/` se materializan como vistas.
-- Los modelos de `intermediate/` se materializan como ephemeral.
-- Los modelos de `marts/` se materializan como tablas.
+#### Desde un fichero YAML
 
-El signo `+` identifica una configuración de dbt.
-
-#### Configuración desde un fichero YAML
-
-También se puede configurar un modelo desde su fichero de propiedades.
-
-```yaml title="models/marts/_marts.yml"
+```yaml title="models/schema.yml"
 version: 2
 
 models:
-  - name: fct_orders
-    description: "Modelo de hechos de pedidos"
+  - name: dim_listings_w_hosts
+    description: "Anuncios limpios con los datos de su anfitrión"
     config:
       materialized: table
 ```
 
-Esta configuración afecta únicamente a `fct_orders`.
+#### Desde el SQL
 
-#### Configuración desde el SQL
-
-Un modelo puede sobrescribir la configuración heredada mediante `config()`.
-
-```sql title="models/marts/fct_orders.sql"
+```sql title="models/dim/dim_hosts_cleansed.sql"
 {{ config(materialized='view') }}
 
-select
-    order_id,
-    customer_id,
-    order_date
-from {{ ref('stg_orders') }}
+WITH src_hosts AS (
+    SELECT * FROM {{ ref('src_hosts') }}
+)
+SELECT
+    host_id,
+    NVL(host_name, 'Anonymous') AS host_name,
+    is_superhost,
+    created_at,
+    updated_at
+FROM src_hosts
 ```
 
-Aunque la carpeta `marts/` esté configurada como `table`, este modelo se materializa como `view`.
-
-Esto ocurre porque la configuración del fichero SQL tiene mayor prioridad.
+Aunque la carpeta `dim/` está configurada como `table`, este modelo se crea como **vista**, porque `config()` tiene más prioridad. Así lo hace el curso.
 
 #### Configuraciones más utilizadas
 
-| Configuración | Función |
+| Configuración | Qué hace |
 |---|---|
-| `materialized` | Define cómo se construye el modelo. |
-| `schema` | Permite configurar el esquema de destino. |
-| `database` | Permite configurar la base de datos de destino. |
-| `alias` | Cambia el nombre físico del objeto creado. |
-| `tags` | Asigna etiquetas para seleccionar modelos. |
-| `enabled` | Permite activar o desactivar un modelo. |
-| `grants` | Configura permisos sobre los objetos creados. |
-| `pre_hook` | Ejecuta SQL antes de construir el modelo. |
-| `post_hook` | Ejecuta SQL después de construir el modelo. |
-| `contract` | Permite aplicar contratos sobre columnas y tipos. |
-| `persist_docs` | Permite persistir documentación en el warehouse. |
-| `snowflake_warehouse` | Permite seleccionar un warehouse específico en Snowflake. |
+| `materialized` | Cómo se construye: `view`, `table`, `incremental`, `ephemeral` |
+| `schema` | Esquema de destino (se concatena, ver 3.6) |
+| `database` | Base de datos de destino |
+| `alias` | Nombre físico del objeto |
+| `tags` | Etiquetas para seleccionar modelos |
+| `enabled` | Activa o desactiva el modelo |
+| `grants` | Permisos sobre el objeto creado (semana 04) |
+| `pre_hook` / `post_hook` | SQL antes o después de construir (semana 04) |
+| `contract` | Obliga a respetar columnas y tipos (semana 05) |
+| `persist_docs` | Copia las descripciones a Snowflake (semana 06) |
+| `snowflake_warehouse` | Usa otro warehouse para ese modelo |
 
-#### Ejemplo de prioridad
+!!! note "Incremental no es solo una línea de configuración"
 
-Supongamos que tenemos:
-
-```yaml
-models:
-  ecommerce:
-    +materialized: view
-
-    marts:
-      +materialized: table
-```
-
-Y el modelo:
-
-```sql title="models/marts/fct_orders.sql"
-{{ config(materialized='incremental') }}
-
-select *
-from {{ ref('stg_orders') }}
-```
-
-La materialización final será `incremental`.
-
-Esto ocurre porque:
-
-1. El proyecto define `view`.
-2. La carpeta `marts/` define `table`.
-3. El modelo define `incremental`.
-
-La configuración más específica tiene prioridad.
-
-**Importante:** definir una materialización incremental no garantiza por sí solo una carga incremental correcta. También es necesario diseñar cómo se identifican los registros nuevos o modificados.
+    Poner `materialized='incremental'` no basta para que la carga sea correcta: hay que diseñar cómo se detectan los registros nuevos o modificados. Lo verás en la semana 03.
 
 ---
 
-### 3.12. Database, schema y alias
+### 3.6. Database, schema y alias
 
-Por defecto, dbt crea los modelos utilizando:
+Por defecto, dbt crea cada modelo en:
 
-- **Database:** base de datos definida en el target.
-- **Schema:** esquema definido en el target.
-- **Nombre:** nombre del fichero SQL.
+- **Database:** la de la conexión (`AIRBNB`).
+- **Schema:** el del target, es decir, tu esquema de desarrollo (`DEV` en el curso, `DEV_<USUARIO>` en el equipo).
+- **Nombre:** el del fichero.
 
-Estas propiedades pueden modificarse mediante `config()`.
+Las tres cosas se pueden cambiar con `config()`:
 
-Ejemplo:
-
-```sql title="models/marts/fct_orders.sql"
-{{ config(schema='marts', alias='orders') }}
-
-select *
-from {{ ref('stg_orders') }}
+```sql title="models/mart/mart_fullmoon_reviews.sql"
+{{ config(schema='mart', alias='fullmoon_reviews') }}
 ```
 
-#### Comportamiento del schema
+#### Cómo se calcula el esquema
 
-Por defecto, cuando se configura un esquema personalizado, dbt concatena el esquema del target con el indicado en el modelo.
+Con la macro por defecto `generate_schema_name`, el esquema configurado se **añade** al del target:
 
 | Schema del target | Schema configurado | Schema resultante |
 |---|---|---|
-| DEV | Ninguno | DEV |
-| DEV | marts | DEV_MARTS |
-| PROD | marts | PROD_MARTS |
-| DBT_FERNANDO | marts | DBT_FERNANDO_MARTS |
+| `DEV` | ninguno | `DEV` |
+| `DEV` | `mart` | `DEV_MART` |
+| `DEV_ANA` | `mart` | `DEV_ANA_MART` |
+| `PROD` | `mart` | `PROD_MART` |
 
-Por ejemplo, si el target utiliza:
+Con el ejemplo anterior, el objeto se crea como `AIRBNB.DEV_MART.FULLMOON_REVIEWS`.
 
-- Database: `TRAINING`
-- Schema: `DEV`
+Así cada persona y cada entorno tienen sus propios esquemas y nadie pisa los objetos de otro.
 
-Y el modelo contiene:
+!!! warning "No es un error, es el comportamiento por defecto"
 
-```sql
-{{ config(schema='marts', alias='orders') }}
-```
+    Es muy habitual esperar `MART` y encontrar `DEV_MART`. Si en producción se quiere `MART` a secas, hay que personalizar la macro `generate_schema_name` (semana 04). Antes de hacerlo, acuerda con el equipo cómo se separan los entornos.
 
-El objeto resultante será:
+#### `alias` frente al nombre del modelo
 
-`TRAINING.DEV_MARTS.ORDERS`
+Con `alias='fullmoon_reviews'`:
 
-Este comportamiento corresponde a la implementación por defecto de `generate_schema_name`.
+- El fichero sigue siendo `mart_fullmoon_reviews.sql`.
+- Dentro de dbt se sigue llamando `mart_fullmoon_reviews`: los demás modelos usan `{{ ref('mart_fullmoon_reviews') }}`.
+- En Snowflake el objeto se llama `FULLMOON_REVIEWS`.
 
-#### Diferencia entre alias y nombre del modelo
-
-Supongamos que tenemos:
-
-```sql title="models/marts/fct_orders.sql"
-{{ config(alias='orders') }}
-
-select *
-from {{ ref('stg_orders') }}
-```
-
-El fichero sigue llamándose:
-
-`fct_orders.sql`
-
-El modelo dentro de dbt sigue identificándose como:
-
-`fct_orders`
-
-Por tanto, otros modelos deben referenciarlo mediante:
-
-```sql
-{{ ref('fct_orders') }}
-```
-
-Sin embargo, el objeto físico creado en Snowflake se llamará:
-
-`ORDERS`
-
-El `alias` modifica el nombre físico, pero no el nombre lógico del modelo dentro de dbt.
-
-#### Personalización de esquemas
-
-El comportamiento de los esquemas se controla mediante la macro:
-
-`generate_schema_name`
-
-Esta macro puede personalizarse para modificar cómo se construye el esquema final.
-
-Por ejemplo, algunos proyectos utilizan:
-
-- `DEV_MARTS` en desarrollo.
-- `MARTS` en producción.
-
-Esto requiere una configuración personalizada, ya que el comportamiento por defecto concatena los nombres.
-
-La separación de esquemas permite que diferentes desarrolladores trabajen sin sobrescribir los objetos de otros entornos.
+El alias cambia el nombre **físico**, no el lógico.
 
 ---
 
-### 3.13. Convenciones de nombres y estilo SQL
+### 3.7. Convenciones de nombres y estilo SQL
 
-Para facilitar el mantenimiento del proyecto, se recomienda establecer convenciones comunes.
-
-#### Convenciones de nombres
+#### Nombres
 
 | Elemento | Convención | Ejemplo |
 |---|---|---|
-| Staging | `stg_` | `stg_orders` |
-| Intermediate | `int_` | `int_orders__payments` |
-| Dimensiones | `dim_` | `dim_customers` |
-| Hechos | `fct_` | `fct_orders` |
-| Claves | `_id` | `customer_id` |
-| Fechas | `_date` | `order_date` |
+| Source models | `src_` | `src_listings` |
+| Dimensiones | `dim_` | `dim_listings_cleansed` |
+| Hechos | `fct_` | `fct_reviews` |
+| Marts | `mart_` | `mart_fullmoon_reviews` |
+| Seeds | `seed_` | `seed_full_moon_dates` |
+| Snapshots | `scd_` | `scd_raw_listings` |
+| Claves | `_id` | `listing_id` |
+| Fechas | `_date` | `review_date` |
 | Timestamps | `_at` | `updated_at` |
-| Booleanos | `is_`, `has_` | `is_active` |
+| Booleanos | `is_`, `has_` | `is_superhost` |
 
-#### Buenas prácticas SQL
+#### Estilo SQL
 
-- Utilizar nombres descriptivos.
-- Mantener los nombres en minúsculas y `snake_case`.
-- Utilizar un estilo SQL consistente.
-- Declarar las dependencias al principio mediante CTE.
-- Evitar `SELECT *` en los resultados finales de modelos de negocio.
-- Evitar referencias físicas entre modelos.
-- Separar las transformaciones según su responsabilidad.
-- Evitar crear modelos innecesarios.
-- Documentar las convenciones del proyecto.
+- Nombres descriptivos en `snake_case`.
+- Palabras clave de SQL en mayúsculas, como en el curso.
+- Dependencias al principio, en CTE de importación.
+- Columnas explícitas en el `SELECT` final de los modelos de negocio.
+- Nunca referencias físicas entre modelos.
+- Un modelo, una responsabilidad.
 
-#### Ejemplo de SQL estructurado
-
-```sql title="models/marts/dim_customers.sql"
-with customers as (
-    select *
-    from {{ ref('stg_customers') }}
-),
-
-final as (
-    select
-        customer_id,
-        customer_name,
-        email,
-        created_at
-    from customers
-)
-
-select
-    customer_id,
-    customer_name,
-    email,
-    created_at
-from final
-```
-
-Este modelo:
-
-1. Declara su dependencia al principio.
-2. Separa la transformación del resultado.
-3. Selecciona explícitamente las columnas finales.
-4. Mantiene una estructura sencilla y legible.
-
-#### Herramientas de formato
-
-SQLFluff permite automatizar comprobaciones del formato SQL.
-
-Puede utilizarse junto con dbt para mantener un estilo consistente entre los desarrolladores.
-
-También es recomendable documentar las convenciones en un fichero `CONTRIBUTING.md` dentro del repositorio.
+En dbt Studio, **Lint** y **Format** aplican SQLFluff para mantener un estilo común. Las normas completas están en [Estándares](../referencia/estandares.md).
 
 ---
 
-### 3.14. Ejecución y selección de modelos
+### 3.8. Ejecutar y seleccionar modelos
 
-dbt permite ejecutar modelos individualmente o seleccionar grupos de modelos según sus dependencias.
-
-#### Ejecutar un modelo
-
-```bash
-dbt run --select stg_orders
-```
-
-Ejecuta únicamente `stg_orders`.
-
-#### Ejecutar un modelo y sus dependencias
-
-```bash
-dbt run --select +fct_orders
-```
-
-Ejecuta `fct_orders` y todos sus modelos ascendentes.
-
-#### Ejecutar los modelos de una carpeta
-
-```bash
-dbt run --select path:models/staging
-```
-
-Ejecuta los modelos de staging.
-
-#### Ejecutar un modelo y sus descendientes
-
-```bash
-dbt run --select stg_orders+
-```
-
-Ejecuta `stg_orders` y los modelos que dependen de él.
-
-#### Ejecutar modelos y tests
-
-```bash
-dbt build --select +fct_orders
-```
-
-Construye los recursos seleccionados y ejecuta los tests correspondientes dentro de la selección.
-
-#### Previsualizar un modelo
-
-```bash
-dbt show --select fct_orders
-```
-
-Permite consultar una muestra del resultado sin materializar el modelo.
-
-#### Consultar las dependencias
-
-```bash
-dbt ls --select +fct_orders
-```
-
-Muestra los recursos seleccionados.
-
-Estas opciones permiten ejecutar únicamente las partes necesarias del proyecto.
-
----
-
-## Práctica y aceptación
-
-### Objetivo
-
-Construir un pequeño proyecto ecommerce aplicando los conceptos de modelado, dependencias, granularidad y configuración.
-
-### Práctica 1. Declaración de fuentes
-
-Ampliar el fichero:
-
-`models/staging/_ecommerce__sources.yml`
-
-Añadiendo las tablas:
-
-- `products`
-- `order_items`
-
-Ejemplo:
-
-```yaml
-version: 2
-
-sources:
-  - name: ecommerce
-    database: TRAINING
-    schema: RAW
-    tables:
-      - name: orders
-        identifier: RAW_ORDERS
-
-      - name: customers
-        identifier: RAW_CUSTOMERS
-
-      - name: payments
-        identifier: RAW_PAYMENTS
-
-      - name: products
-        identifier: RAW_PRODUCTS
-
-      - name: order_items
-        identifier: RAW_ORDER_ITEMS
-```
-
-### Práctica 2. Construcción de modelos staging
-
-Crear los modelos:
-
-- `stg_orders`
-- `stg_customers`
-- `stg_payments`
-- `stg_products`
-- `stg_order_items`
-
-Cada modelo debe:
-
-1. Utilizar `source()`.
-2. Normalizar los nombres de columnas.
-3. Convertir los tipos necesarios.
-4. Mantener una granularidad definida.
-
-### Práctica 3. Construcción de modelos intermediate
-
-Crear:
-
-`int_orders__payments`
-
-El modelo debe:
-
-- Utilizar `ref('stg_payments')`.
-- Filtrar los pagos completados.
-- Agrupar los pagos por pedido.
-- Calcular el importe total pagado.
-
-Resultado esperado:
-
-Una fila por `order_id`.
-
-### Práctica 4. Construcción de dimensiones
-
-Crear dos dimensiones:
-
-- `dim_customers`
-- `dim_products`
-
-Cada dimensión debe tener una fila por entidad.
-
-Comprobar que sus identificadores son únicos.
-
-### Práctica 5. Construcción de hechos
-
-Crear:
-
-`fct_orders`
-
-El modelo debe:
-
-- Utilizar `stg_orders`.
-- Utilizar `int_orders__payments`.
-- Mantener una fila por pedido.
-- Incluir el importe total pagado.
-- Evitar duplicados derivados de los joins.
-
-### Práctica 6. Configuración de modelos
-
-Configurar las materializaciones desde `dbt_project.yml`.
-
-```yaml
-models:
-  ecommerce:
-    +materialized: view
-
-    staging:
-      +materialized: view
-
-    intermediate:
-      +materialized: ephemeral
-
-    marts:
-      +materialized: table
-```
-
-Comprobar qué materialización corresponde a cada modelo.
-
-### Práctica 7. Configuración individual
-
-Modificar temporalmente `fct_orders.sql`:
-
-```sql
-{{ config(materialized='view') }}
-```
-
-Ejecutar el modelo y comprobar que se crea como vista, aunque su carpeta esté configurada como tabla.
-
-Después, retirar esta configuración para recuperar la materialización definida en `dbt_project.yml`.
-
-### Práctica 8. Resolución de esquemas
-
-Añadir temporalmente al modelo `fct_orders`:
-
-```sql
-{{ config(schema='reporting', alias='orders') }}
-```
-
-Suponiendo:
-
-- Database: `TRAINING`
-- Target schema: `DEV`
-
-Comprobar que, con la macro por defecto, el objeto se crea como:
-
-`TRAINING.DEV_REPORTING.ORDERS`
-
-Comprobar también que el modelo continúa referenciándose mediante:
-
-```sql
-{{ ref('fct_orders') }}
-```
-
-### Práctica 9. Comprobación del DAG
-
-Ejecutar:
-
-```bash
-dbt ls --select +fct_orders
-```
-
-Comprobar que dbt identifica las dependencias.
-
-Después ejecutar:
-
-```bash
-dbt build --select +fct_orders
-```
-
-Verificar que los modelos se construyen correctamente.
-
-### Práctica 10. Validaciones
-
-Comprobar:
-
-- Unicidad de `order_id` en `fct_orders`.
-- Unicidad de `customer_id` en `dim_customers`.
-- Unicidad de `product_id` en `dim_products`.
-- Que los pagos agregados coinciden con los importes correspondientes de RAW.
-- Que los joins no multiplican registros.
-- Que los modelos utilizan `ref()` y `source()` correctamente.
-
----
-
-## Ejercicios adicionales
-
-### Ejercicio 1. Configuración de modelos
-
-Con la siguiente configuración:
-
-```yaml
-models:
-  ecommerce:
-    +materialized: view
-
-    staging:
-      +materialized: view
-
-    intermediate:
-      +materialized: ephemeral
-
-    marts:
-      +materialized: table
-```
-
-Determina la materialización de:
-
-1. `stg_orders.sql`, sin configuración propia.
-2. `fct_orders.sql`, con `config(materialized='view')`.
-3. `int_orders__payments.sql`, sin configuración propia.
-
-**Solución:**
-
-1. `view`, porque hereda la configuración de staging.
-2. `view`, porque su configuración individual prevalece sobre la carpeta marts.
-3. `ephemeral`, porque hereda la configuración de intermediate.
-
-### Ejercicio 2. Resolución de esquemas
-
-Un modelo llamado `fct_orders.sql` contiene:
-
-```sql
-{{ config(schema='reporting', alias='orders') }}
-```
-
-Determina dónde se crea si:
-
-- Database: `TRAINING`
-- Target schema: `DEV`
-
-**Solución:**
-
-`TRAINING.DEV_REPORTING.ORDERS`
-
-El esquema se obtiene concatenando el esquema del target con el esquema personalizado.
-
-El nombre físico es `ORDERS` debido al alias.
-
-### Ejercicio 3. Dependencias
-
-Refactoriza esta consulta:
-
-```sql
-select *
-from TRAINING.DEV.STG_ORDERS
-```
-
-Para utilizar `ref()`.
-
-**Solución:**
-
-```sql
-select *
-from {{ ref('stg_orders') }}
-```
-
-Esto permite que dbt resuelva automáticamente la ubicación física del modelo y registre la dependencia.
-
-### Ejercicio 4. Granularidad
-
-Supongamos que tenemos:
-
-**Pedidos**
-
-| order_id | customer_id |
+| Comando | Qué ejecuta |
 |---|---|
-| 1 | 100 |
-| 2 | 200 |
+| `dbt run --select dim_listings_cleansed` | Solo ese modelo |
+| `dbt run --select +dim_listings_w_hosts` | El modelo y todo lo que necesita (ancestros) |
+| `dbt run --select src_listings+` | El modelo y todo lo que depende de él (descendientes) |
+| `dbt run --select path:models/dim` | Los modelos de una carpeta |
+| `dbt run --select tag:fact` | Los modelos con una etiqueta |
+| `dbt build --select +dim_listings_w_hosts` | Construye y prueba la selección |
+| `dbt show --select dim_listings_w_hosts` | Muestra un resultado sin crear el objeto (**Preview**) |
+| `dbt ls --select +dim_listings_w_hosts` | Lista lo que se ejecutaría, sin ejecutarlo |
 
-**Pagos**
+!!! tip "`dbt ls` antes de ejecutar"
 
-| payment_id | order_id | amount |
-|---|---|---|
-| 10 | 1 | 50 |
-| 11 | 1 | 25 |
-| 12 | 2 | 100 |
-
-Si unimos directamente ambas tablas por `order_id`, el pedido 1 aparecerá dos veces.
-
-¿Cómo evitarlo?
-
-**Solución:**
-
-Agregar primero los pagos:
-
-```sql
-select
-    order_id,
-    sum(amount) as total_paid
-from {{ ref('stg_payments') }}
-group by order_id
-```
-
-Resultado:
-
-| order_id | total_paid |
-|---|---|
-| 1 | 75 |
-| 2 | 100 |
-
-Después, unir el resultado con los pedidos.
-
-Así se mantiene una fila por pedido.
+    Antes de lanzar una selección grande, compruébala con `dbt ls`. En Studio también puedes verla en **Lineage**. La sintaxis completa de selección se ve en la semana 06.
 
 ---
+
+## Práctica guiada
+
+1. Crea `models/sources.yml` con las tres tablas de `AIRBNB.RAW`.
+2. Cambia `src_listings`, `src_hosts` y `src_reviews` para que usen `source()` en lugar de nombres físicos.
+3. Abre **Lineage** y comprueba que las fuentes aparecen a la izquierda del DAG.
+4. Crea `dim_listings_cleansed`, `dim_hosts_cleansed` y `dim_listings_w_hosts`.
+5. Aplica en `dbt_project.yml` la configuración del curso (apartado 3.5).
+6. Ejecuta `dbt ls --select +dim_listings_w_hosts` y después `dbt build --select +dim_listings_w_hosts`.
+7. Comprueba en Snowflake qué objetos se han creado: los `src_` no aparecen, porque son `ephemeral`; las `dim_` son tablas, salvo `dim_hosts_cleansed`, que es una vista.
+8. Comprueba que `dim_listings_w_hosts` tiene una fila por `listing_id`.
+
+### 3.9. Ejercicio: ¿qué materialización tiene cada modelo?
+
+Con la configuración del curso (apartado 3.5), indica la materialización de:
+
+1. `src_reviews`, sin configuración propia.
+2. `dim_listings_cleansed`, sin configuración propia.
+3. `dim_hosts_cleansed`, con `{{ config(materialized='view') }}`.
+4. Un modelo nuevo en `models/mart/`, sin configuración propia.
+
+??? success "Ver solución"
+
+    1. **`ephemeral`:** hereda la configuración de la carpeta `src/`.
+    2. **`table`:** hereda la configuración de la carpeta `dim/`.
+    3. **`view`:** `config()` en el SQL tiene más prioridad que la carpeta.
+    4. **`view`:** la carpeta `mart/` no tiene configuración propia, así que hereda la general del proyecto.
+
+### 3.10. Ejercicio: ¿dónde se crea?
+
+`mart_fullmoon_reviews.sql` contiene `{{ config(schema='reporting', alias='fullmoon') }}`. La conexión usa la base de datos `AIRBNB` y tu esquema de desarrollo es `DEV_ANA`. ¿Dónde se crea el objeto y cómo lo referencia otro modelo?
+
+??? success "Ver solución"
+
+    - Se crea en `AIRBNB.DEV_ANA_REPORTING.FULLMOON`: el esquema se concatena al del target y el alias cambia el nombre físico.
+    - Otro modelo lo referencia con `{{ ref('mart_fullmoon_reviews') }}`, porque el alias no cambia el nombre lógico.
+
+### 3.11. Ejercicio: refactoriza las dependencias
+
+Este modelo funciona, pero tiene dos problemas. Corrígelo.
+
+```sql
+SELECT *
+FROM AIRBNB.DEV.DIM_LISTINGS_CLEANSED
+WHERE room_type = 'Entire home/apt'
+```
+
+??? success "Ver solución"
+
+    ```sql
+    SELECT
+        listing_id,
+        listing_name,
+        price
+    FROM {{ ref('dim_listings_cleansed') }}
+    WHERE room_type = 'Entire home/apt'
+    ```
+
+    1. **Nombre físico:** con `ref()` dbt registra la dependencia y lee del esquema del entorno correcto. Escrito a mano, en producción seguiría leyendo de `DEV`.
+    2. **`SELECT *` en el resultado:** listar las columnas evita que un cambio en el modelo anterior altere este sin que nadie se entere.
+
+### 3.12. Ejercicio: granularidad
+
+Un compañero quiere calcular el precio medio de los anuncios con este SQL, y le sale mucho más alto de lo esperado. ¿Por qué? ¿Cómo lo arreglarías?
+
+```sql
+SELECT AVG(l.price) AS precio_medio
+FROM {{ ref('dim_listings_cleansed') }} AS l
+JOIN {{ ref('fct_reviews') }} AS r ON r.listing_id = l.listing_id
+```
+
+??? success "Ver solución"
+
+    Cada anuncio aparece una vez por cada reseña, así que los anuncios con muchas reseñas pesan más en la media (y los que no tienen reseñas desaparecen por el `JOIN`). Las reseñas no hacen falta para calcular el precio medio:
+
+    ```sql
+    SELECT AVG(price) AS precio_medio
+    FROM {{ ref('dim_listings_cleansed') }}
+    ```
+
+    Si se necesitara algún dato de las reseñas, primero se agregan por `listing_id` (apartado 3.4) y después se unen con un `LEFT JOIN`.
+
+### 3.13. Ejercicio: el linaje
+
+Sin ejecutar nada, ¿qué modelos ejecuta `dbt run --select src_hosts+`? Compruébalo después con `dbt ls`.
+
+??? success "Ver solución"
+
+    `src_hosts`, `dim_hosts_cleansed` y `dim_listings_w_hosts`. Si `src_hosts` es `ephemeral`, no se crea ningún objeto para él: su SQL se incorpora como CTE en `dim_hosts_cleansed`.
 
 ## Criterios de aceptación
 
-La práctica se considera completada cuando:
-
-- [ ] Todas las fuentes están declaradas mediante `source()`.
-- [ ] Los modelos utilizan `ref()` para sus dependencias.
-- [ ] Los modelos están organizados en capas.
+- [ ] Las tres tablas de origen están declaradas en `sources.yml`.
+- [ ] Ningún modelo usa nombres físicos: todos usan `source()` o `ref()`.
+- [ ] Los modelos están organizados en las carpetas `src/`, `dim/` y `fct/`.
 - [ ] Cada modelo tiene una granularidad definida.
-- [ ] Los pagos se agregan antes de unirse con los pedidos.
-- [ ] Existen las dimensiones `dim_customers` y `dim_products`.
-- [ ] Existe el modelo de hechos `fct_orders`.
-- [ ] Las materializaciones están configuradas correctamente.
-- [ ] Se comprende la prioridad de configuración de los modelos.
-- [ ] Se comprende cómo dbt resuelve database, schema y alias.
-- [ ] El DAG representa correctamente las dependencias.
-- [ ] `dbt build --select +fct_orders` termina correctamente.
-- [ ] Se ha comprobado la unicidad de los identificadores.
-- [ ] Los importes de pagos coinciden con los datos originales.
-
----
+- [ ] `dim_listings_w_hosts` tiene una fila por `listing_id`.
+- [ ] Las materializaciones son las esperadas según `dbt_project.yml` y `config()`.
+- [ ] Sabes explicar dónde se crea un modelo con `schema` y `alias`.
+- [ ] `dbt build --select +dim_listings_w_hosts` termina sin errores.
+- [ ] El DAG de **Lineage** muestra las fuentes y los modelos en el orden correcto.
 
 ## Resumen de conceptos clave
 
 | Concepto | Descripción |
 |---|---|
-| Modelo | Fichero SQL que define una transformación de datos. |
-| `source()` | Referencia tablas externas declaradas como fuentes. |
-| `ref()` | Referencia modelos y otros recursos gestionados por dbt. |
-| DAG | Grafo que representa las dependencias entre recursos. |
-| Staging | Capa de limpieza y normalización. |
-| Intermediate | Capa de transformaciones reutilizables. |
-| Marts | Capa de modelos preparados para análisis. |
-| Granularidad | Define qué representa cada fila de un modelo. |
-| Materialización | Determina cómo se construye físicamente un modelo. |
-| Herencia | Permite aplicar configuraciones generales a modelos específicos. |
-| `config()` | Permite configurar un modelo desde su fichero SQL. |
-| `schema` | Configura el esquema de destino. |
-| `database` | Configura la base de datos de destino. |
-| `alias` | Modifica el nombre físico del objeto creado. |
-| `generate_schema_name` | Macro que determina el esquema final. |
-| Modularidad | División de las transformaciones en modelos reutilizables. |
-
-**Idea principal:** un proyecto dbt mantenible no consiste únicamente en escribir consultas SQL, sino en organizar correctamente los modelos, declarar sus dependencias, definir su granularidad y configurar cómo y dónde se construyen.
+| Modelo | Fichero `.sql` con un `SELECT` que dbt materializa |
+| `source()` | Referencia una tabla de origen declarada en YAML |
+| `ref()` | Referencia un modelo, seed o snapshot del proyecto |
+| DAG | Grafo de dependencias que construye dbt a partir de `ref()` y `source()` |
+| Capas | `src_` → `dim_`/`fct_` → `mart_`, cada una con su responsabilidad |
+| Granularidad | Qué representa cada fila; se define antes del join |
+| Herencia | La configuración general se aplica a carpetas y modelos; gana la más específica |
+| `config()` | Configura un modelo desde su SQL, con la máxima prioridad |
+| `schema` | Esquema de destino; por defecto se concatena al del target |
+| `alias` | Nombre físico del objeto; no cambia el nombre lógico |
+| `generate_schema_name` | Macro que decide el esquema final |

@@ -4,12 +4,12 @@
 
 ## Bloque 4. Materializaciones (3 h)
 
-> **ℹ️ Qué vas a aprender**
->
-> - Qué es una materialización y cuáles se utilizan en Snowflake.
-> - Cuándo elegir `view`, `table` o `ephemeral`.
-> - Cómo funcionan los incrementales, sus estrategias y los cambios de esquema.
-> - Qué aporta `microbatch` y cuándo usar `dynamic_table`.
+!!! info "Qué vas a aprender"
+
+    - Qué es una materialización y cuáles se utilizan en Snowflake.
+    - Cuándo elegir `view`, `table` o `ephemeral`.
+    - Cómo funcionan los incrementales, sus estrategias y los cambios de esquema.
+    - Qué aporta `microbatch` y cuándo usar `dynamic_table`.
 
 ### Resumen rápido
 
@@ -39,7 +39,7 @@ Una **vista** almacena la consulta, no sus resultados. Cada lectura ejecuta el S
 
 ```sql
 {{ config(materialized='view') }}
-SELECT * FROM {{ ref('stg_orders') }}
+SELECT * FROM {{ ref('src_listings') }}
 ```
 
 ### 4.2.2. Table
@@ -48,12 +48,12 @@ Una **tabla** almacena físicamente el resultado. dbt la reconstruye en cada eje
 
 ```sql
 {{ config(materialized='table') }}
-SELECT * FROM {{ ref('stg_orders') }}
+SELECT * FROM {{ ref('src_listings') }}
 ```
 
-> **📝 Nota: tablas transitorias en Snowflake**
->
-> dbt-snowflake crea habitualmente tablas *transient* por defecto. No disponen de *Fail-safe* y tienen una retención de *Time Travel* más limitada. Si necesitas una tabla permanente, evalúa `transient: false` y las políticas de recuperación.
+!!! note "Tablas transitorias en Snowflake"
+
+    dbt-snowflake crea habitualmente tablas *transient* por defecto. No disponen de *Fail-safe* y tienen una retención de *Time Travel* más limitada. Si necesitas una tabla permanente, evalúa `transient: false` y las políticas de recuperación.
 
 ### 4.2.3. Ephemeral
 
@@ -82,9 +82,9 @@ SELECT * FROM src_listings
 
 **Úsala** para pasos intermedios pequeños. **Evítala** cuando muchos modelos reutilizan lógica costosa o necesites consultar el resultado directamente.
 
-> **⚠️ Atención: objetos antiguos**
->
-> Al pasar de `view` a `ephemeral`, la vista anterior puede permanecer en Snowflake. Comprueba que no se usa antes de eliminarla. Ejemplo, solo en un entorno de pruebas: `DROP VIEW AIRBNB.DEV.SRC_LISTINGS;`.
+!!! warning "Objetos antiguos"
+
+    Al pasar de `view` a `ephemeral`, la vista anterior puede permanecer en Snowflake. Comprueba que no se usa antes de eliminarla. Ejemplo, solo en un entorno de pruebas: `DROP VIEW AIRBNB.DEV.SRC_LISTINGS;`.
 
 ## 4.3. Modelos incrementales
 
@@ -121,9 +121,9 @@ WHERE review_text IS NOT NULL
 2. `is_incremental()` es verdadero cuando la tabla incremental ya existe y no se solicita una reconstrucción completa.
 3. `{{ this }}` referencia el objeto de destino del modelo.
 
-> **⚠️ Limitación del ejemplo**
->
-> Este filtro solo detecta fechas posteriores al máximo cargado. No recoge registros tardíos ni cambios antiguos. Además, sin `unique_key`, la estrategia `merge` no identifica registros existentes para actualizarlos. En un caso real, utiliza una clave estable y una ventana de reprocesado.
+!!! warning "Limitación del ejemplo"
+
+    Este filtro solo detecta fechas posteriores al máximo cargado. No recoge registros tardíos ni cambios antiguos. Además, sin `unique_key`, la estrategia `merge` no identifica registros existentes para actualizarlos. En un caso real, utiliza una clave estable y una ventana de reprocesado.
 
 ### 4.3.1. Probar el incremental
 
@@ -143,9 +143,9 @@ VALUES
 4. Repite `dbt run --select fct_reviews` y comprueba el resultado.
 5. Para reconstruir desde cero: `dbt run --select fct_reviews --full-refresh`.
 
-> **💡 Si vienes del ETL clásico**
->
-> Es el patrón de *high-water mark*: se utiliza el valor máximo procesado como referencia para la siguiente carga. Si la fecha de negocio no refleja cuándo llega una modificación, conviene usar una fecha de actualización o de ingesta fiable.
+!!! abstract "Si vienes del ETL clásico"
+
+    Es el patrón de *high-water mark*: se utiliza el valor máximo procesado como referencia para la siguiente carga. Si la fecha de negocio no refleja cuándo llega una modificación, conviene usar una fecha de actualización o de ingesta fiable.
 
 ### 4.3.2. Cambios de esquema
 
@@ -204,9 +204,9 @@ WHERE review_text IS NOT NULL
 {% endif %}
 ```
 
-> **⚠️ Atención: claves y duplicados**
->
-> `unique_key` no impone una restricción de unicidad en Snowflake. Añade tests `unique` y `not_null` y deduplica la fuente antes del `merge`. La clave generada a partir del texto de una reseña cambia si ese texto se corrige; para gestionar actualizaciones, es preferible un identificador estable de la reseña.
+!!! warning "Claves y duplicados"
+
+    `unique_key` no impone una restricción de unicidad en Snowflake. Añade tests `unique` y `not_null` y deduplica la fuente antes del `merge`. La clave generada a partir del texto de una reseña cambia si ese texto se corrige; para gestionar actualizaciones, es preferible un identificador estable de la reseña.
 
 ## 4.5. Microbatch
 
@@ -252,7 +252,9 @@ dbt run --select mart_fullmoon_reviews \
   --event-time-end "2030-01-01"
 ```
 
-> **📝 Nota:** comprueba la versión de dbt y del adaptador Snowflake antes de usar `microbatch`, así como la configuración de concurrencia. La disponibilidad y el comportamiento pueden variar.
+!!! note "Nota"
+
+    Comprueba la versión de dbt y del adaptador Snowflake antes de usar `microbatch`, así como la configuración de concurrencia. La disponibilidad y el comportamiento pueden variar.
 
 ## 4.6. Dynamic tables
 
@@ -265,7 +267,7 @@ Las *dynamic tables* de Snowflake mantienen sus resultados actualizados mediante
     snowflake_warehouse='COMPUTE_WH'
 ) }}
 
-SELECT * FROM {{ ref('stg_orders') }}
+SELECT * FROM {{ ref('dim_listings_cleansed') }}
 ```
 
 Son útiles cuando se necesita refresco gestionado por Snowflake sin programar ejecuciones periódicas de ese modelo en dbt. Deben evaluarse sus restricciones y su coste de cómputo.
@@ -281,7 +283,9 @@ Son útiles cuando se necesita refresco gestionado por Snowflake sin programar e
 | Hechos grandes con recargas temporales | `incremental` con `microbatch` | Permite procesar periodos. |
 | Datos con necesidad de refresco frecuente | `dynamic_table` | Snowflake gestiona el refresco. |
 
-> **💡 Consejo:** empieza por `view` o `table` y adopta incrementales cuando exista una necesidad clara de rendimiento. Su complejidad adicional exige controlar retrasos, duplicados, borrados y reconstrucciones.
+!!! tip "Consejo"
+
+    Empieza por `view` o `table` y adopta incrementales cuando exista una necesidad clara de rendimiento. Su complejidad adicional exige controlar retrasos, duplicados, borrados y reconstrucciones.
 
 ---
 
@@ -297,12 +301,9 @@ dbt compile --select dim_hosts_cleansed
 
 **Preguntas:** ¿cómo se llama la CTE de `src_hosts`? ¿Por qué no aparece `src_hosts` como objeto en Snowflake?
 
-<details>
-<summary><strong>✅ Ver solución</strong></summary>
+??? success "Ver solución"
 
-La CTE suele llamarse `__dbt__cte__src_hosts`. El modelo `ephemeral` se incorpora al SQL del modelo dependiente y no crea una tabla ni vista propia. Si aparece una vista antigua, revísala antes de eliminarla.
-
-</details>
+    La CTE suele llamarse `__dbt__cte__src_hosts`. El modelo `ephemeral` se incorpora al SQL del modelo dependiente y no crea una tabla ni vista propia. Si aparece una vista antigua, revísala antes de eliminarla.
 
 ### 5.2. Ejercicio: comprueba un registro tardío
 
@@ -310,19 +311,16 @@ Tras cargar una reseña con fecha de hoy, añade en el entorno de pruebas otra c
 
 **Pregunta:** ¿se carga con el filtro `review_date > MAX(review_date)`?
 
-<details>
-<summary><strong>✅ Ver solución</strong></summary>
+??? success "Ver solución"
 
-**No**, si el máximo del destino ya es hoy. La fecha de ayer no supera ese valor.
+    **No**, si el máximo del destino ya es hoy. La fecha de ayer no supera ese valor.
 
-Posibles soluciones:
+    Posibles soluciones:
 
-- Ampliar la ventana temporal y usar `merge` con clave estable.
-- Utilizar `microbatch` y `lookback`.
-- Filtrar por una fecha de actualización o ingesta fiable.
-- Reconstruir el modelo cuando sea necesario.
-
-</details>
+    - Ampliar la ventana temporal y usar `merge` con clave estable.
+    - Utilizar `microbatch` y `lookback`.
+    - Filtrar por una fecha de actualización o ingesta fiable.
+    - Reconstruir el modelo cuando sea necesario.
 
 ### 5.3. Ejercicio: cambia a merge
 
@@ -330,37 +328,31 @@ Modifica `fct_reviews` para utilizar `incremental_strategy='merge'` y `unique_ke
 
 **Pregunta:** si la tabla ya existe sin `review_id` y `on_schema_change='fail'`, ¿qué necesitas hacer?
 
-<details>
-<summary><strong>✅ Ver solución</strong></summary>
+??? success "Ver solución"
 
-Instala `dbt_utils` mediante la configuración de dependencias del proyecto y ejecuta `dbt deps` si corresponde. Tras modificar el modelo, reconstruye la tabla en DEV:
+    Instala `dbt_utils` mediante la configuración de dependencias del proyecto y ejecuta `dbt deps` si corresponde. Tras modificar el modelo, reconstruye la tabla en DEV:
 
-```bash
-dbt run --select fct_reviews --full-refresh
-```
+    ```bash
+    dbt run --select fct_reviews --full-refresh
+    ```
 
-Antes de usarlo en producción, comprueba que `review_id` sea estable y único. Una clave que incluya columnas editables puede no servir para reconocer actualizaciones.
-
-</details>
+    Antes de usarlo en producción, comprueba que `review_id` sea estable y único. Una clave que incluya columnas editables puede no servir para reconocer actualizaciones.
 
 ### 5.4. Ejercicio: elige la materialización
 
 Propón una materialización para estos modelos:
 
-1. `src_payments`: solo renombra columnas y lo utiliza `fct_payments`.
-2. `fct_payments`: 2.000 millones de filas, 3 millones nuevas al día y correcciones hasta 3 días después.
-3. `dim_customers`: 500.000 clientes y cientos de consultas diarias de BI.
+1. `src_reviews`: solo renombra columnas y lo utiliza `fct_reviews`.
+2. `fct_reviews`: 2.000 millones de filas, 3 millones nuevas al día y correcciones hasta 3 días después.
+3. `dim_listings_w_hosts`: 500.000 alojamientos y cientos de consultas diarias de BI.
 4. `mart_kpis_diarios`: agregados diarios que deben poder recargarse por meses.
 
-<details>
-<summary><strong>✅ Ver solución</strong></summary>
+??? success "Ver solución"
 
-1. **`ephemeral` o `view`**: transformación ligera.
-2. **`incremental` con `merge`**: clave de pago estable y ventana que cubra las correcciones; también puede evaluarse `microbatch`.
-3. **`table`**: lecturas frecuentes y volumen moderado.
-4. **`incremental` con `microbatch`**: facilita la recarga de periodos. Si el volumen es pequeño, `table` también puede ser suficiente.
-
-</details>
+    1. **`ephemeral` o `view`**: transformación ligera.
+    2. **`incremental` con `merge`**: clave de review estable y ventana que cubra las correcciones; también puede evaluarse `microbatch`.
+    3. **`table`**: lecturas frecuentes y volumen moderado.
+    4. **`incremental` con `microbatch`**: facilita la recarga de periodos. Si el volumen es pequeño, `table` también puede ser suficiente.
 
 ### 5.5. Validaciones finales
 
@@ -386,6 +378,6 @@ Compara una ejecución incremental repetida con una reconstrucción completa **e
 - [ ] Repetir la ejecución no altera incorrectamente el resultado.
 - [ ] He documentado los cambios de esquema, los borrados y el procedimiento de `--full-refresh`.
 
-> **✅ Resultado esperado**
->
-> Modelo incremental probado en DEV, con clave estable, control de duplicados y una estrategia documentada para datos tardíos, cambios de esquema y reconstrucciones completas.
+!!! success "Resultado esperado"
+
+    Modelo incremental probado en DEV, con clave estable, control de duplicados y una estrategia documentada para datos tardíos, cambios de esquema y reconstrucciones completas.

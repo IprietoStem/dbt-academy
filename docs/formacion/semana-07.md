@@ -1,6 +1,6 @@
 # Semana 07 · CI/CD y producción
 
-**6 horas** · Objetivo: desplegar cambios de manera controlada y resolver incidencias.
+**Duración:** 6 horas · **Objetivo:** desplegar cambios de manera controlada y resolver incidencias.
 
 ## Bloque 11. Git y despliegue (4 h)
 
@@ -19,7 +19,7 @@ Crea ramas cortas, revisa código, tests, granularidad y dependencias. Separa DE
 
 ### 11.6–11.10. CI, CD, Slim CI y orquestación
 
-CI valida antes del merge; CD despliega cambios aprobados. Slim CI selecciona modelos modificados y sus descendientes con State/Defer. Para dbt Cloud prioriza CI Jobs y Deployment Jobs frente a instalar herramientas locales. Separa despliegue de código de actualizaciones programadas de datos. Un orquestador externo solo será necesario si la arquitectura lo requiere.
+CI valida antes del merge; CD despliega cambios aprobados. Slim CI selecciona modelos modificados y sus descendientes con State/Defer (`state:modified+`). `dbt clone` crea en el esquema de CI o de desarrollo copias de los objetos de producción mediante el *zero-copy cloning* de Snowflake (semana 01), sin duplicar almacenamiento, para probar sobre datos reales sin reconstruirlos. Para dbt Cloud prioriza CI Jobs y Deployment Jobs frente a instalar herramientas locales. Separa despliegue de código de actualizaciones programadas de datos. Un orquestador externo solo será necesario si la arquitectura lo requiere.
 
 ### 11.11–11.12. Seguridad y rollback
 
