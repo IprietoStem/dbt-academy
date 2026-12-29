@@ -1,10 +1,14 @@
 # Semana 08 · PoC y evaluación
 
-**6 horas** · Objetivo: demostrar que el equipo puede incorporar cambios y resolver problemas de forma autónoma.
+**Duración:** 6 horas · **Objetivo:** demostrar que el equipo puede incorporar cambios y resolver problemas de forma autónoma.
 
 ## Bloque 13. Proyecto integral
 
 ### 13.1–13.5. Requisitos, arquitectura, entornos y modelos
+
+!!! note "Dominio nuevo a propósito"
+
+    Las semanas 01 a 07 usan el caso Airbnb del curso. La PoC cambia de dominio para comprobar que el equipo sabe diseñar un proyecto desde cero, sin copiar el del curso.
 
 Construye un pequeño ecommerce analítico con fuentes de clientes, pedidos, pagos, productos y líneas. Responde a ventas por día, importe pagado, pedidos por cliente y productos vendidos. Define granularidad, arquitectura por capas, entornos aislados y claves. Usa datos sintéticos o abiertos previamente autorizados.
 

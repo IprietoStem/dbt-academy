@@ -7,7 +7,7 @@ Esta guía presupone una cuenta de formación autorizada. No requiere instalar s
 | Parámetro | Ejemplo | Función |
 | --- | --- | --- |
 | Account | Identificador de la cuenta | Localiza Snowflake |
-| Database | TRAINING | Base de datos |
+| Database | AIRBNB | Base de datos |
 | Warehouse | COMPUTE_WH | Cómputo |
 | Role | TRANSFORM | Permisos |
 | Schema | DEV_<USUARIO> | Destino de desarrollo |
@@ -15,7 +15,7 @@ Esta guía presupone una cuenta de formación autorizada. No requiere instalar s
 
 Los valores son ilustrativos. Comprueba en Snowflake con `SELECT CURRENT_WAREHOUSE(), CURRENT_ROLE();` y `SHOW WAREHOUSES;`.
 
-Configura Connection, proyecto, repositorio, entorno Development y credenciales de desarrollo. Utiliza el método de autenticación autorizado (por ejemplo, key pair u OAuth si está disponible). No reutilices contraseñas de Google ni incluyas claves privadas en Git.
+Configura Connection, proyecto, repositorio, entorno Development y credenciales de desarrollo. El entorno de desarrollo usa la versión **v2 Stable (Fusion)**. Utiliza el método de autenticación autorizado (por ejemplo, key pair u OAuth si está disponible). No reutilices contraseñas de Google ni incluyas claves privadas en Git.
 
 ## Studio IDE
 
@@ -23,8 +23,8 @@ Abre el entorno de desarrollo, selecciona una rama, crea archivos SQL/YAML y usa
 
 ```mermaid
 graph LR
-    A[TRAINING.RAW] --> B[dbt Studio IDE]
-    B --> C[TRAINING.DEV_USUARIO]
+    A[AIRBNB.RAW] --> B[dbt Studio IDE]
+    B --> C[AIRBNB.DEV_USUARIO]
 ```
 
 !!! tip "RAW frente a DEV"
